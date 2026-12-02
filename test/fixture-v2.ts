@@ -204,3 +204,67 @@ export function createFixtureDbV2(now = Date.now(), path = ":memory:"): Database
 
   return db;
 }
+
+export function createSessionPartTable(db: Database): void {
+  db.run(`CREATE TABLE session_part (
+    message_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    call_id TEXT,
+    time_created INTEGER NOT NULL,
+    time_updated INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (message_id, ordinal)
+  )`);
+  db.run(`CREATE INDEX session_part_session_message_idx
+    ON session_part (session_id, message_id, ordinal)`);
+}
+
+export function createSplitFixtureDbV2(now: number, path: string): Database {
+  const db = createFixtureDbV2(now, path);
+  createSessionPartTable(db);
+  const time = now - 1000;
+  db.run(
+    `INSERT INTO session_v2 (id, directory, title, time_created, time_updated)
+    VALUES ('split', '/home/user/proj', 'Split session', ?, ?)`,
+    [time, now],
+  );
+  const message = db.prepare(`INSERT INTO session_message VALUES (?, 'split', ?, ?, ?, ?, ?)`);
+  message.run("split-user", "user", 0, time, time, JSON.stringify({ text: "Start here." }));
+  message.run("split-stored", "assistant", 1, time + 1, time + 1, JSON.stringify({ content: [] }));
+  message.run(
+    "split-mixed",
+    "assistant",
+    2,
+    time + 2,
+    time + 2,
+    JSON.stringify({
+      content: [{ type: "text", text: "Inline tail." }],
+    }),
+  );
+  message.run(
+    "split-inline",
+    "assistant",
+    3,
+    time + 3,
+    time + 3,
+    JSON.stringify({
+      content: [{ type: "text", text: "Inline reply." }],
+    }),
+  );
+  message.run("split-empty", "assistant", 4, time + 4, time + 4, "{}");
+
+  const part = db.prepare(`INSERT INTO session_part VALUES (?, 'split', ?, ?, ?, ?, ?, ?)`);
+  const add = (messageId: string, ordinal: number, data: { type: string }, callId?: string) =>
+    part.run(messageId, ordinal, data.type, callId ?? null, now, now, JSON.stringify(data));
+  const tool = (name: string, status: string) => ({ type: "tool", name, state: { status } });
+  const text = (value: string) => ({ type: "text", text: value });
+  const reasoning = { type: "reasoning", text: "Stored reasoning." };
+  add("split-stored", 2, text("Stored reply."));
+  add("split-stored", 1, tool("check", "error"), "call-error");
+  add("split-stored", 0, tool("check", "completed"), "call-completed");
+  add("split-mixed", 1, tool("read", "running"), "call-running");
+  add("split-mixed", 0, reasoning);
+  return db;
+}

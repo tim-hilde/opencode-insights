@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -17,7 +17,7 @@ import {
   openDb,
 } from "../src/db.ts";
 import { aggregateAll, reconstructTranscript } from "../src/extract.ts";
-import { createFixtureDbV2 } from "./fixture-v2.ts";
+import { createFixtureDbV2, createSplitFixtureDbV2 } from "./fixture-v2.ts";
 import { createFixtureDb } from "./fixture.ts";
 
 // The same history stored by OpenCode 1 and OpenCode 2 must produce the same
@@ -76,6 +76,37 @@ describe("OpenCode 2 store", () => {
       expect(listSessionIds(db, since).sort()).toEqual(["s1", "s2", "s6", "s7"]);
     } finally {
       db.close();
+    }
+  });
+
+  test("reads stored assistant parts before inline parts and counts stored tools", () => {
+    const dir = mkdtempSync(join(tmpdir(), "insights-v2-split-"));
+    try {
+      const path = join(dir, "opencode.db");
+      createSplitFixtureDbV2(now, path).close();
+      using db = openDb(path, "opencode2");
+      expect(reconstructTranscript(db, "split")).toBe(
+        [
+          "[user]: Start here.",
+          "[assistant]: Used check (completed)",
+          "[assistant]: Used check (error)",
+          "[assistant]: Stored reply.",
+          "[assistant]: (reasoning) Stored reasoning.",
+          "[assistant]: Used read (running)",
+          "[assistant]: Inline tail.",
+          "[assistant]: Inline reply.",
+        ].join("\n"),
+      );
+      expect(getSessionMeta(db, "split")).toMatchObject({
+        assistantMsgCount: 4,
+        toolCounts: { check: 2, read: 1 },
+      });
+      expect(getToolErrorRates(db, ["split"])).toEqual([
+        { tool: "check", totalCalls: 2, errorCalls: 1, errorRate: 0.5 },
+        { tool: "read", totalCalls: 1, errorCalls: 0, errorRate: 0 },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
