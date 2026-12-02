@@ -1,3 +1,10 @@
+## [1.5.1](https://github.com/tim-hilde/opencode-insights/compare/v1.5.0...v1.5.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* read assistant parts from OpenCode 2 session_part ([43a3c46](https://github.com/tim-hilde/opencode-insights/commit/43a3c46078d769ae3a31c860461345cff37eacd6))
+
 # [1.5.0](https://github.com/tim-hilde/opencode-insights/compare/v1.4.1...v1.5.0) (2026-10-02)
 
 
