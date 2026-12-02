@@ -2,11 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FACET_CACHE_VERSION, FacetCache } from "../src/cache.ts";
 import type { LlmClient } from "../src/llm.ts";
 import { runInsights } from "../src/orchestrator.ts";
-import { type AggregatedStats, DEFAULT_MODEL } from "../src/types.ts";
-import { createFixtureDbV2, createSessionPartTable, createSplitFixtureDbV2 } from "./fixture-v2.ts";
+import { DEFAULT_MODEL } from "../src/types.ts";
 
 const minimalFacet = {
   underlying_goal: "test",
@@ -25,44 +23,6 @@ const minimalAtAGlance = {
   quick_wins: "wins",
   ambitious_workflows: "ambitious",
 };
-
-const legacyFacet = {
-  sessionId: "s1",
-  underlyingGoal: "test",
-  goalCategories: {},
-  outcome: "done",
-  satisfaction: {},
-  frictionCounts: {},
-  frictionDetail: "",
-  primarySuccess: "ok",
-  briefSummary: "summary from the old cache",
-};
-
-function makeFacetClient(prompts: string[]) {
-  return {
-    generate: {
-      async text({ prompt }: { prompt: string }) {
-        if (prompt.includes('"underlying_goal"')) {
-          prompts.push(prompt);
-          return { text: JSON.stringify(minimalFacet) };
-        }
-        return { text: JSON.stringify(minimalAtAGlance) };
-      },
-    },
-  };
-}
-
-function cacheTestConfig(dir: string) {
-  return {
-    model: DEFAULT_MODEL,
-    days: 30,
-    force: false,
-    concurrency: 1,
-    maxSessions: 1,
-    projectOnly: true,
-    output: join(dir, "out.html"),
-  };
-}
 
 function makeClient(): LlmClient {
   let callN = 0;
@@ -334,6 +294,7 @@ describe("runInsights", () => {
 
 describe("runInsights on OpenCode 2", () => {
   it("analyzes the OpenCode 2 store through generate.text", async () => {
+    const { createFixtureDbV2 } = await import("./fixture-v2.ts");
     const tmpDir = mkdtempSync(join(tmpdir(), "insights-v2-"));
     try {
       const dbPath = join(tmpDir, "opencode.db");
@@ -369,101 +330,4 @@ describe("runInsights on OpenCode 2", () => {
       rmSync(tmpDir, { recursive: true });
     }
   });
-
-  it("recalculates and reuses split-format facets within the session limit", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "insights-v2-split-"));
-    try {
-      const dbPath = join(dir, "opencode.db");
-      const db = createSplitFixtureDbV2(Date.now(), dbPath);
-      db.run("UPDATE session_v2 SET directory = '/test' WHERE id IN ('split', 's2')");
-      db.close();
-      const facetsDir = join(dir, "insights", "facets");
-      const legacy = new FacetCache(join(facetsDir, FACET_CACHE_VERSION));
-      legacy.put("split", { ...legacyFacet, sessionId: "split" });
-      const prompts: string[] = [];
-      const deps = {
-        client: makeFacetClient(prompts),
-        stateDir: dir,
-        dbPath,
-        projectDir: "/test",
-        store: "opencode2" as const,
-      };
-      const config = cacheTestConfig(dir);
-      const result = await runInsights(deps, config);
-      const report = JSON.parse(readFileSync(result.jsonPath, "utf8"));
-      expect(prompts).toHaveLength(1);
-      expect(prompts[0]).toContain("Stored reply.");
-      expect(Object.keys(report.facets)).toEqual(["split"]);
-      expect(report.facets.split.briefSummary).toBe(minimalFacet.brief_summary);
-      const stats: AggregatedStats = report.stats;
-      expect(stats.topTools.sort((a, b) => a.tool.localeCompare(b.tool))).toEqual([
-        { tool: "check", count: 2 },
-        { tool: "read", count: 2 },
-      ]);
-      expect(stats.toolErrorRates.sort((a, b) => a.tool.localeCompare(b.tool))).toEqual([
-        { tool: "check", totalCalls: 2, errorCalls: 1, errorRate: 0.5 },
-        { tool: "read", totalCalls: 2, errorCalls: 0, errorRate: 0 },
-      ]);
-
-      prompts.length = 0;
-      const repeat = await runInsights(deps, config);
-      expect(repeat.analyzedCount).toBe(2);
-      expect(prompts).toHaveLength(1);
-      expect(prompts[0]).toContain("I analyzed the codebase.");
-
-      const active = new FacetCache(join(facetsDir, `${FACET_CACHE_VERSION}-split`));
-      const sentinel = { ...legacyFacet, sessionId: "ineligible" };
-      active.put("ineligible", sentinel);
-      legacy.put("ineligible", sentinel);
-      prompts.length = 0;
-      await runInsights(deps, { ...config, force: true });
-      expect(prompts).toHaveLength(1);
-      expect(prompts[0]).toContain("Stored reply.");
-      expect(active.has("ineligible")).toBe(false);
-      expect(legacy.get("ineligible")).toEqual(sentinel);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
-  });
-
-  it.each(["empty part table", "no part table", "OpenCode 1"])(
-    "selects the cache for %s",
-    async (layout) => {
-      const dir = mkdtempSync(join(tmpdir(), "insights-cache-layout-"));
-      try {
-        const dbPath = join(dir, "opencode.db");
-        const v1 = layout === "OpenCode 1";
-        const hasTable = layout === "empty part table";
-        const legacy = new FacetCache(join(dir, "insights", "facets", FACET_CACHE_VERSION));
-        legacy.put("s1", legacyFacet);
-        if (v1) {
-          makeTwoSessionDb(dbPath, Date.now());
-          legacy.put("s2", { ...legacyFacet, sessionId: "s2" });
-        } else {
-          using db = createFixtureDbV2(Date.now(), dbPath);
-          db.run("UPDATE session_v2 SET directory = '/test' WHERE id = 's1'");
-          if (hasTable) createSessionPartTable(db);
-        }
-
-        const prompts: string[] = [];
-        const result = await runInsights(
-          {
-            client: makeFacetClient(prompts),
-            stateDir: dir,
-            dbPath,
-            projectDir: "/test",
-            store: v1 ? "opencode1" : "opencode2",
-          },
-          cacheTestConfig(dir),
-        );
-        const report = JSON.parse(readFileSync(result.jsonPath, "utf8"));
-        expect(report.facets.s1.briefSummary).toBe(
-          hasTable ? minimalFacet.brief_summary : legacyFacet.briefSummary,
-        );
-        expect(prompts).toHaveLength(hasTable ? 1 : 0);
-      } finally {
-        rmSync(dir, { recursive: true });
-      }
-    },
-  );
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -64,16 +64,6 @@ describe("OpenCode 2 store", () => {
     expect(reconstructTranscript(v2, "s2")).toBe(reconstructTranscript(v1, "s2"));
   });
 
-  test("orders inline messages by sequence when timestamps disagree", () => {
-    using db = createFixtureDbV2(now);
-    db.run(`INSERT INTO session_message VALUES
-      ('order-user', 'order', 'user', 2, 2000, 2000, '{"text":"Question"}'),
-      ('order-assistant', 'order', 'assistant', 10, 1000, 1000,
-        '{"content":[{"type":"text","text":"Answer"}]}')`);
-    exposeOpenCode2Tables(db);
-    expect(reconstructTranscript(db, "order")).toBe("[user]: Question\n[assistant]: Answer");
-  });
-
   test("aggregates the same stats", () => {
     expect(aggregateAll(v2, ids)).toEqual(aggregateAll(v1, ids));
   });
@@ -89,37 +79,27 @@ describe("OpenCode 2 store", () => {
     }
   });
 
-  test("reads stored assistant parts before inline parts and counts stored tools", () => {
-    const dir = mkdtempSync(join(tmpdir(), "insights-v2-split-"));
-    try {
-      const path = join(dir, "opencode.db");
-      const fixture = createSplitFixtureDbV2(now, path);
-      fixture.run(`UPDATE session_message SET time_created = time_created - 10
-        WHERE id = 'split-inline'`);
-      fixture.close();
-      using db = openDb(path, "opencode2");
-      expect(reconstructTranscript(db, "split")).toBe(
-        [
-          "[user]: Start here.",
-          "[assistant]: Used check (completed)",
-          "[assistant]: Used check (error)",
-          "[assistant]: Stored reply.",
-          "[assistant]: (reasoning) Stored reasoning.",
-          "[assistant]: Used read (running)",
-          "[assistant]: Inline tail.",
-          "[assistant]: Inline reply.",
-        ].join("\n"),
-      );
-      expect(getSessionMeta(db, "split")).toMatchObject({
-        assistantMsgCount: 4,
-        toolCounts: { check: 2, read: 1 },
-      });
-      expect(getToolErrorRates(db, ["split"])).toEqual([
-        { tool: "check", totalCalls: 2, errorCalls: 1, errorRate: 0.5 },
-        { tool: "read", totalCalls: 1, errorCalls: 0, errorRate: 0 },
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  test("reads and counts assistant parts stored in session_part", () => {
+    using db = createSplitFixtureDbV2(now);
+    exposeOpenCode2Tables(db);
+    expect(reconstructTranscript(db, "split")).toBe(
+      [
+        "[user]: Start here.",
+        "[assistant]: Used check (completed)",
+        "[assistant]: Used check (error)",
+        "[assistant]: Stored reply.",
+        "[assistant]: (reasoning) Stored reasoning.",
+        "[assistant]: Used read (running)",
+        "[assistant]: Inline reply.",
+      ].join("\n"),
+    );
+    expect(getSessionMeta(db, "split")).toMatchObject({
+      assistantMsgCount: 4,
+      toolCounts: { check: 2, read: 1 },
+    });
+    expect(getToolErrorRates(db, ["split"])).toEqual([
+      { tool: "check", totalCalls: 2, errorCalls: 1, errorRate: 0.5 },
+      { tool: "read", totalCalls: 1, errorCalls: 0, errorRate: 0 },
+    ]);
   });
 });

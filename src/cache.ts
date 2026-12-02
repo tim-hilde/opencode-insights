@@ -14,8 +14,9 @@ import type { SessionFacet } from "./types.ts";
  * Increment when the SessionFacet schema OR the facet-extraction prompt changes in a
  * way that should invalidate old cached facets.
  * v2: actor-attribution rewrite of brief_summary / primary_success (agent vs user).
+ * v3: OpenCode 2 transcripts include the assistant parts stored in session_part.
  */
-export const FACET_CACHE_VERSION = "v2";
+export const FACET_CACHE_VERSION = "v3";
 
 export class FacetCache {
   readonly dir: string;

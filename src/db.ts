@@ -43,12 +43,6 @@ const MODEL_NAME_SQL = `
 /** Which OpenCode release wrote the sessions to analyze. */
 export type Store = "opencode1" | "opencode2";
 
-const openCode2Layouts = new WeakMap<Database, "inline" | "split">();
-
-export function hasOpenCode2SessionParts(db: Database): boolean {
-  return openCode2Layouts.get(db) === "split";
-}
-
 export function openDb(path: string, store: Store = "opencode1"): Database {
   const db = new Database(path, { readonly: true });
   if (store === "opencode2") exposeOpenCode2Tables(db);
@@ -87,14 +81,15 @@ export function exposeOpenCode2Tables(db: Database): void {
     FROM main.session_message
     WHERE type IN ('user', 'assistant')
   `);
+  // Part ids sort by message seq, then position in the content array or session_part ordinal.
   db.run(`
     CREATE TEMP VIEW part AS
-    SELECT id AS message_id, session_id, seq, 0 AS source_order, 0 AS position,
+    SELECT printf('%012d:%06d', seq, 0) AS id, id AS message_id, session_id, time_created,
       json_object('type', 'text', 'text', json_extract(data, '$.text')) AS data
     FROM main.session_message
     WHERE type = 'user'
     UNION ALL
-    SELECT message_id, session_id, seq, source_order, position,
+    SELECT id, message_id, session_id, time_created,
       CASE json_extract(content, '$.type')
         WHEN 'tool' THEN json_object(
           'type', 'tool',
@@ -104,24 +99,24 @@ export function exposeOpenCode2Tables(db: Database): void {
         ELSE json_object('type', json_extract(content, '$.type'), 'text', json_extract(content, '$.text'))
       END AS data
     FROM (
-      SELECT m.id AS message_id, m.session_id, m.seq,
-        1 AS source_order, CAST(c.key AS INTEGER) AS position, c.value AS content
+      SELECT printf('%012d:%06d', m.seq, c.key) AS id, m.id AS message_id, m.session_id,
+        m.time_created, c.value AS content
       FROM main.session_message m, json_each(m.data, '$.content') c
       WHERE m.type = 'assistant'
       ${
         hasSessionParts
           ? `
       UNION ALL
-      SELECT p.message_id, p.session_id, m.seq, 0, p.ordinal, p.data
+      SELECT printf('%012d:%06d', m.seq, p.ordinal), p.message_id, p.session_id, m.time_created,
+        p.data
       FROM main.session_part p
-      JOIN main.session_message m ON p.message_id = m.id AND p.session_id = m.session_id
+      JOIN main.session_message m ON m.id = p.message_id
       WHERE m.type = 'assistant'
       `
           : ""
       }
     )
   `);
-  openCode2Layouts.set(db, hasSessionParts ? "split" : "inline");
 }
 
 export function resolveDbPath(stateDir?: string): string {
@@ -457,9 +452,6 @@ export interface PartWithRole {
 }
 
 export function getPartsWithMessages(db: Database, sessionId: string): PartWithRole[] {
-  const order = openCode2Layouts.has(db)
-    ? "p.seq ASC, p.source_order ASC, p.position ASC"
-    : "p.time_created ASC, p.id ASC";
   // The redundant p.session_id filter lets SQLite narrow the OpenCode 2 part view
   // before the join; without it the view is built for the whole database (~minutes).
   return db
@@ -468,7 +460,7 @@ export function getPartsWithMessages(db: Database, sessionId: string): PartWithR
     FROM part p
     JOIN message m ON p.message_id = m.id
     WHERE m.session_id = ? AND p.session_id = ?
-    ORDER BY ${order}
+    ORDER BY p.time_created ASC, p.id ASC
   `)
     .all(sessionId, sessionId);
 }

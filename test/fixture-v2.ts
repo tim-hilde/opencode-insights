@@ -205,7 +205,8 @@ export function createFixtureDbV2(now = Date.now(), path = ":memory:"): Database
   return db;
 }
 
-export function createSessionPartTable(db: Database): void {
+export function createSplitFixtureDbV2(now: number): Database {
+  const db = createFixtureDbV2(now);
   db.run(`CREATE TABLE session_part (
     message_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
@@ -217,13 +218,6 @@ export function createSessionPartTable(db: Database): void {
     data TEXT NOT NULL,
     PRIMARY KEY (message_id, ordinal)
   )`);
-  db.run(`CREATE INDEX session_part_session_message_idx
-    ON session_part (session_id, message_id, ordinal)`);
-}
-
-export function createSplitFixtureDbV2(now: number, path: string): Database {
-  const db = createFixtureDbV2(now, path);
-  createSessionPartTable(db);
   const time = now - 1000;
   db.run(
     `INSERT INTO session_v2 (id, directory, title, time_created, time_updated)
@@ -234,14 +228,12 @@ export function createSplitFixtureDbV2(now: number, path: string): Database {
   message.run("split-user", "user", 0, time, time, JSON.stringify({ text: "Start here." }));
   message.run("split-stored", "assistant", 1, time + 1, time + 1, JSON.stringify({ content: [] }));
   message.run(
-    "split-mixed",
+    "split-reasoning",
     "assistant",
     2,
     time + 2,
     time + 2,
-    JSON.stringify({
-      content: [{ type: "text", text: "Inline tail." }],
-    }),
+    JSON.stringify({ content: [] }),
   );
   message.run(
     "split-inline",
@@ -264,7 +256,7 @@ export function createSplitFixtureDbV2(now: number, path: string): Database {
   add("split-stored", 2, text("Stored reply."));
   add("split-stored", 1, tool("check", "error"), "call-error");
   add("split-stored", 0, tool("check", "completed"), "call-completed");
-  add("split-mixed", 1, tool("read", "running"), "call-running");
-  add("split-mixed", 0, reasoning);
+  add("split-reasoning", 1, tool("read", "running"), "call-running");
+  add("split-reasoning", 0, reasoning);
   return db;
 }
