@@ -85,12 +85,12 @@ export function exposeOpenCode2Tables(db: Database): void {
   `);
   db.run(`
     CREATE TEMP VIEW part AS
-    SELECT id AS message_id, session_id, time_created, seq, 0 AS source_order, 0 AS position,
+    SELECT id AS message_id, session_id, seq, 0 AS source_order, 0 AS position,
       json_object('type', 'text', 'text', json_extract(data, '$.text')) AS data
     FROM main.session_message
     WHERE type = 'user'
     UNION ALL
-    SELECT message_id, session_id, time_created, seq, source_order, position,
+    SELECT message_id, session_id, seq, source_order, position,
       CASE json_extract(content, '$.type')
         WHEN 'tool' THEN json_object(
           'type', 'tool',
@@ -100,7 +100,7 @@ export function exposeOpenCode2Tables(db: Database): void {
         ELSE json_object('type', json_extract(content, '$.type'), 'text', json_extract(content, '$.text'))
       END AS data
     FROM (
-      SELECT m.id AS message_id, m.session_id, m.time_created, m.seq,
+      SELECT m.id AS message_id, m.session_id, m.seq,
         1 AS source_order, CAST(c.key AS INTEGER) AS position, c.value AS content
       FROM main.session_message m, json_each(m.data, '$.content') c
       WHERE m.type = 'assistant'
@@ -108,7 +108,7 @@ export function exposeOpenCode2Tables(db: Database): void {
         hasSessionParts
           ? `
       UNION ALL
-      SELECT p.message_id, p.session_id, m.time_created, m.seq, 0, p.ordinal, p.data
+      SELECT p.message_id, p.session_id, m.seq, 0, p.ordinal, p.data
       FROM main.session_part p
       JOIN main.session_message m ON p.message_id = m.id AND p.session_id = m.session_id
       WHERE m.type = 'assistant'
@@ -454,7 +454,7 @@ export interface PartWithRole {
 
 export function getPartsWithMessages(db: Database, sessionId: string): PartWithRole[] {
   const order = openCode2Layouts.has(db)
-    ? "p.time_created ASC, p.seq ASC, p.source_order ASC, p.position ASC"
+    ? "p.seq ASC, p.source_order ASC, p.position ASC"
     : "p.time_created ASC, p.id ASC";
   // The redundant p.session_id filter lets SQLite narrow the OpenCode 2 part view
   // before the join; without it the view is built for the whole database (~minutes).

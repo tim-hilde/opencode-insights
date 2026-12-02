@@ -64,6 +64,16 @@ describe("OpenCode 2 store", () => {
     expect(reconstructTranscript(v2, "s2")).toBe(reconstructTranscript(v1, "s2"));
   });
 
+  test("orders inline messages by sequence when timestamps disagree", () => {
+    using db = createFixtureDbV2(now);
+    db.run(`INSERT INTO session_message VALUES
+      ('order-user', 'order', 'user', 2, 2000, 2000, '{"text":"Question"}'),
+      ('order-assistant', 'order', 'assistant', 10, 1000, 1000,
+        '{"content":[{"type":"text","text":"Answer"}]}')`);
+    exposeOpenCode2Tables(db);
+    expect(reconstructTranscript(db, "order")).toBe("[user]: Question\n[assistant]: Answer");
+  });
+
   test("aggregates the same stats", () => {
     expect(aggregateAll(v2, ids)).toEqual(aggregateAll(v1, ids));
   });
@@ -83,7 +93,10 @@ describe("OpenCode 2 store", () => {
     const dir = mkdtempSync(join(tmpdir(), "insights-v2-split-"));
     try {
       const path = join(dir, "opencode.db");
-      createSplitFixtureDbV2(now, path).close();
+      const fixture = createSplitFixtureDbV2(now, path);
+      fixture.run(`UPDATE session_message SET time_created = time_created - 10
+        WHERE id = 'split-inline'`);
+      fixture.close();
       using db = openDb(path, "opencode2");
       expect(reconstructTranscript(db, "split")).toBe(
         [
