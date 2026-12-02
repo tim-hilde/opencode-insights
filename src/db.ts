@@ -51,13 +51,18 @@ export function openDb(path: string, store: Store = "opencode1"): Database {
 
 /**
  * OpenCode 2 keeps sessions in session_v2 and messages as typed JSON in
- * session_message, with tool calls, text and reasoning in the assistant
- * message's content array. Temp views with the OpenCode 1 names (`session`,
+ * session_message, with assistant parts in session_part or an inline content
+ * array. Temp views with the OpenCode 1 names (`session`,
  * `message`, `part`) shadow the main tables for this connection, so every
  * query in this module reads OpenCode 2 history unchanged. Temp objects live
  * outside the read-only main database.
  */
 export function exposeOpenCode2Tables(db: Database): void {
+  const hasSessionParts =
+    db
+      .query(`SELECT 1 FROM main.sqlite_schema
+    WHERE type = 'table' AND name = 'session_part'`)
+      .get() !== null;
   db.run(`
     CREATE TEMP VIEW session AS
     SELECT id, parent_id, title, directory, agent, model, cost,
@@ -76,7 +81,7 @@ export function exposeOpenCode2Tables(db: Database): void {
     FROM main.session_message
     WHERE type IN ('user', 'assistant')
   `);
-  // Part ids sort by message seq, then position in the content array.
+  // Part ids sort by message seq, then position in the content array or session_part ordinal.
   db.run(`
     CREATE TEMP VIEW part AS
     SELECT printf('%012d:%06d', seq, 0) AS id, id AS message_id, session_id, time_created,
@@ -84,17 +89,33 @@ export function exposeOpenCode2Tables(db: Database): void {
     FROM main.session_message
     WHERE type = 'user'
     UNION ALL
-    SELECT printf('%012d:%06d', m.seq, c.key) AS id, m.id AS message_id, m.session_id, m.time_created,
-      CASE json_extract(c.value, '$.type')
+    SELECT id, message_id, session_id, time_created,
+      CASE json_extract(content, '$.type')
         WHEN 'tool' THEN json_object(
           'type', 'tool',
-          'tool', json_extract(c.value, '$.name'),
-          'state', json(json_extract(c.value, '$.state'))
+          'tool', json_extract(content, '$.name'),
+          'state', json(json_extract(content, '$.state'))
         )
-        ELSE json_object('type', json_extract(c.value, '$.type'), 'text', json_extract(c.value, '$.text'))
+        ELSE json_object('type', json_extract(content, '$.type'), 'text', json_extract(content, '$.text'))
       END AS data
-    FROM main.session_message m, json_each(m.data, '$.content') c
-    WHERE m.type = 'assistant'
+    FROM (
+      SELECT printf('%012d:%06d', m.seq, c.key) AS id, m.id AS message_id, m.session_id,
+        m.time_created, c.value AS content
+      FROM main.session_message m, json_each(m.data, '$.content') c
+      WHERE m.type = 'assistant'
+      ${
+        hasSessionParts
+          ? `
+      UNION ALL
+      SELECT printf('%012d:%06d', m.seq, p.ordinal), p.message_id, p.session_id, m.time_created,
+        p.data
+      FROM main.session_part p
+      JOIN main.session_message m ON m.id = p.message_id
+      WHERE m.type = 'assistant'
+      `
+          : ""
+      }
+    )
   `);
 }
 

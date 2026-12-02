@@ -17,7 +17,7 @@ import {
   openDb,
 } from "../src/db.ts";
 import { aggregateAll, reconstructTranscript } from "../src/extract.ts";
-import { createFixtureDbV2 } from "./fixture-v2.ts";
+import { createFixtureDbV2, createSplitFixtureDbV2 } from "./fixture-v2.ts";
 import { createFixtureDb } from "./fixture.ts";
 
 // The same history stored by OpenCode 1 and OpenCode 2 must produce the same
@@ -77,5 +77,29 @@ describe("OpenCode 2 store", () => {
     } finally {
       db.close();
     }
+  });
+
+  test("reads and counts assistant parts stored in session_part", () => {
+    using db = createSplitFixtureDbV2(now);
+    exposeOpenCode2Tables(db);
+    expect(reconstructTranscript(db, "split")).toBe(
+      [
+        "[user]: Start here.",
+        "[assistant]: Used check (completed)",
+        "[assistant]: Used check (error)",
+        "[assistant]: Stored reply.",
+        "[assistant]: (reasoning) Stored reasoning.",
+        "[assistant]: Used read (running)",
+        "[assistant]: Inline reply.",
+      ].join("\n"),
+    );
+    expect(getSessionMeta(db, "split")).toMatchObject({
+      assistantMsgCount: 4,
+      toolCounts: { check: 2, read: 1 },
+    });
+    expect(getToolErrorRates(db, ["split"])).toEqual([
+      { tool: "check", totalCalls: 2, errorCalls: 1, errorRate: 0.5 },
+      { tool: "read", totalCalls: 1, errorCalls: 0, errorRate: 0 },
+    ]);
   });
 });
