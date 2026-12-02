@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { extractFacets, generateAtAGlance, runAggregateAnalysis } from "./analyze.ts";
 import { FACET_CACHE_VERSION, FacetCache } from "./cache.ts";
-import { type Store, openDb, resolveDbPath } from "./db.ts";
+import { type Store, hasOpenCode2SessionParts, openDb, resolveDbPath } from "./db.ts";
 import { aggregateAll, filterSessions } from "./extract.ts";
 import type { LlmBackend } from "./llm.ts";
 import { generateReport } from "./report.ts";
@@ -40,7 +40,10 @@ export async function runInsights(
 
     const stats = aggregateAll(db, sessionIds);
 
-    const cache = new FacetCache(join(deps.stateDir, "insights", "facets", FACET_CACHE_VERSION));
+    const cacheVersion = hasOpenCode2SessionParts(db)
+      ? `${FACET_CACHE_VERSION}-split`
+      : FACET_CACHE_VERSION;
+    const cache = new FacetCache(join(deps.stateDir, "insights", "facets", cacheVersion));
     if (config.force) cache.clear();
 
     const facets = await extractFacets(db, deps.client, sessionIds, config, cache, (done, total) =>

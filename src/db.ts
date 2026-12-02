@@ -45,6 +45,10 @@ export type Store = "opencode1" | "opencode2";
 
 const openCode2Layouts = new WeakMap<Database, "inline" | "split">();
 
+export function hasOpenCode2SessionParts(db: Database): boolean {
+  return openCode2Layouts.get(db) === "split";
+}
+
 export function openDb(path: string, store: Store = "opencode1"): Database {
   const db = new Database(path, { readonly: true });
   if (store === "opencode2") exposeOpenCode2Tables(db);
