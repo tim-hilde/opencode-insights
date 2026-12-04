@@ -1,3 +1,10 @@
+## [1.5.2](https://github.com/tim-hilde/opencode-insights/compare/v1.5.1...v1.5.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* keep README install version in sync with releases ([3bae80e](https://github.com/tim-hilde/opencode-insights/commit/3bae80e24660a8feaf42a122fc1640e6eb3a6a2c))
+
 ## [1.5.1](https://github.com/tim-hilde/opencode-insights/compare/v1.5.0...v1.5.1) (2026-12-02)
 
 

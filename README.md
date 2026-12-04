@@ -25,7 +25,7 @@ Add to `~/.config/opencode/opencode.json`:
 
 ```json
 {
-  "plugin": ["@tim_hilde/opencode-insights@1.0.0"]
+  "plugin": ["@tim_hilde/opencode-insights@1.5.2"]
 }
 ```
 
